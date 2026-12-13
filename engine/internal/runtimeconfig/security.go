@@ -17,6 +17,7 @@
 package runtimeconfig
 
 import (
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -100,19 +101,62 @@ func (t engineTLSSettings) problems() []string {
 	} else if in.CertFile != "" || in.KeyFile != "" || in.CAFile != "" || in.ServerName != "" {
 		problems = append(problems, "engine.tls.internode files are set but engine.tls.internode.enabled is false")
 	}
-	for _, f := range []struct{ key, path string }{
-		{"engine.tls.certFile", t.CertFile}, {"engine.tls.keyFile", t.KeyFile}, {"engine.tls.clientCaFile", t.ClientCAFile},
-		{"engine.tls.internode.certFile", in.CertFile}, {"engine.tls.internode.keyFile", in.KeyFile},
-		{"engine.tls.internode.caFile", in.CAFile},
+	return append(problems, t.materialProblems()...)
+}
+
+// materialProblems report the files these settings name that are missing, or that do not load as what they name. A
+// certificate, key or CA bundle that is present but does not load stops the engine inside Temporal's server start
+// instead: the listeners are already up, and the failure arrives as a stack trace rather than as the setting at fault.
+func (t engineTLSSettings) materialProblems() []string {
+	var problems []string
+	for _, pair := range []struct{ certKey, keyKey, cert, key string }{
+		{"engine.tls.certFile", "engine.tls.keyFile", t.CertFile, t.KeyFile},
+		{"engine.tls.internode.certFile", "engine.tls.internode.keyFile", t.Internode.CertFile, t.Internode.KeyFile},
 	} {
-		if f.path == "" {
-			continue
-		}
-		if _, err := os.Stat(f.path); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", f.key, err))
-		}
+		problems = append(problems, pairProblems(pair.certKey, pair.keyKey, pair.cert, pair.key)...)
+	}
+	for _, f := range []struct{ key, path string }{
+		{"engine.tls.clientCaFile", t.ClientCAFile}, {"engine.tls.internode.caFile", t.Internode.CAFile},
+	} {
+		problems = append(problems, caProblems(f.key, f.path)...)
 	}
 	return problems
+}
+
+// pairProblems check a certificate and its key: both must be there, and they must load together. tls.X509KeyPair is what
+// Temporal's own loader calls, so this rejects exactly what the server would.
+func pairProblems(certKey, keyKey, cert, key string) []string {
+	if cert == "" || key == "" {
+		return nil
+	}
+	if problems := fileProblems(certKey, cert); problems != nil {
+		return problems
+	}
+	if problems := fileProblems(keyKey, key); problems != nil {
+		return problems
+	}
+	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+		return []string{fmt.Sprintf("%s and %s: %v", certKey, keyKey, err)}
+	}
+	return nil
+}
+
+// caProblems check that a CA bundle is there. What it holds is left to the TLS loader that reads it: Temporal builds the
+// pool with x509.CertPool.AppendCertsFromPEM and then parses the first block, and a second opinion here could only
+// disagree with the loader that actually uses the bundle.
+func caProblems(key, path string) []string {
+	if path == "" {
+		return nil
+	}
+	return fileProblems(key, path)
+}
+
+// fileProblems report a file the settings name that is not there.
+func fileProblems(key, path string) []string {
+	if _, err := os.Stat(path); err != nil {
+		return []string{fmt.Sprintf("%s: %v", key, err)}
+	}
+	return nil
 }
 
 // defaultInternodeServerName settles the name every node verifies in the others' internode certificates. Temporal

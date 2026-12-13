@@ -77,21 +77,16 @@ func TestProfileErrors(t *testing.T) {
 	}
 }
 
-// certFiles writes a certificate for engine.internal and placeholder key and CA files, which the parser only checks
-// exist.
+// certFiles writes a certificate for engine.internal with its key, and a CA bundle, all of which the parser loads.
 func certFiles(t *testing.T) (cert, key, ca string) {
 	t.Helper()
 	dir := t.TempDir()
-	for _, name := range []string{"engine.key", "ca.pem"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("placeholder"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return certificate(t, dir, "engine.crt", "engine.internal"), filepath.Join(dir, "engine.key"),
-		filepath.Join(dir, "ca.pem")
+		certificate(t, dir, "ca.pem", "ca.internal")
 }
 
-// certificate writes a self-signed certificate for the names given: IP addresses become IP SANs, others DNS names.
+// certificate writes a self-signed certificate for the names given, and its key beside it as <name>.key: IP addresses
+// become IP SANs, others DNS names.
 func certificate(t *testing.T, dir, name string, names ...string) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -115,7 +110,47 @@ func certificate(t *testing.T, dir, name string, names ...string) string {
 	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, strings.TrimSuffix(name, ".crt")+".key")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return path
+}
+
+// TestDatabaseTLSMaterialErrors: database.tls names the same kind of files as engine.tls, and they are loaded the same
+// way, so a database certificate that does not load is reported against database.tls rather than surfacing when the
+// store connects.
+func TestDatabaseTLSMaterialErrors(t *testing.T) {
+	cert, key, ca := certFiles(t)
+	_, otherKey, _ := certFiles(t)
+	dir := t.TempDir()
+	garbage := filepath.Join(dir, "garbage.pem")
+	if err := os.WriteFile(garbage, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const db = "[database]\ntype = \"postgresql\"\nhost = \"db\"\n\n[database.tls]\nenabled = true\n"
+	for tls, want := range map[string]string{
+		"caFile = \"" + ca + "\"\n":                                     "",
+		"certFile = \"" + cert + "\"\nkeyFile = \"" + key + "\"\n":      "",
+		"caFile = \"/no/ca.pem\"\n":                                     "database.tls.caFile",
+		"certFile = \"" + cert + "\"\nkeyFile = \"" + otherKey + "\"\n": "private key does not match",
+		"certFile = \"/no/client.crt\"\nkeyFile = \"" + key + "\"\n":    "database.tls.certFile",
+	} {
+		_, err := parse([]byte(db+tls), noEnv)
+		if want == "" {
+			if err != nil {
+				t.Errorf("%q: err = %v, want the configuration to parse", tls, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err = %v, want %q", tls, err, want)
+		}
+	}
 }
 
 func TestInternodeServerNameDefaultsToTheCertificatesOnlyDNSName(t *testing.T) {
@@ -129,7 +164,8 @@ func TestInternodeServerNameDefaultsToTheCertificatesOnlyDNSName(t *testing.T) {
 	}
 	dir := t.TempDir()
 	own := func(certFile, serverName string) string {
-		toml := internode + "certFile = \"" + certFile + "\"\nkeyFile = \"" + key + "\"\n"
+		toml := internode + "certFile = \"" + certFile + "\"\nkeyFile = \"" +
+			strings.TrimSuffix(certFile, ".crt") + ".key\"\n"
 		if serverName != "" {
 			toml += "serverName = \"" + serverName + "\"\n"
 		}
@@ -137,6 +173,12 @@ func TestInternodeServerNameDefaultsToTheCertificatesOnlyDNSName(t *testing.T) {
 	}
 	several := certificate(t, dir, "several.crt", "node-1.internal", "nodes.internal")
 	ipOnly := certificate(t, dir, "ip.crt", "10.0.1.21")
+	notPEM := filepath.Join(dir, "not-a-cert.pem")
+	for _, f := range []string{notPEM, notPEM + ".key"} {
+		if err := os.WriteFile(f, []byte("not a certificate"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, tt := range map[string]struct{ toml, want string }{
 		"one of several DNS names": {own(several, "nodes.internal"), "nodes.internal"},
 		"an IP address it carries": {own(ipOnly, "10.0.1.21"), "10.0.1.21"},
@@ -153,7 +195,7 @@ func TestInternodeServerNameDefaultsToTheCertificatesOnlyDNSName(t *testing.T) {
 		"no names at all":            {own(certificate(t, dir, "none.crt"), ""), "has no DNS name"},
 		"a name it does not carry":   {own(several, "other.internal"), `serverName "other.internal" is not a name in`},
 		"an IP it does not carry":    {own(ipOnly, "10.0.1.22"), `serverName "10.0.1.22" is not a name in`},
-		"not a PEM file":             {own(ca, ""), "holds no PEM certificate"},
+		"not a PEM file":             {own(notPEM, ""), "failed to find any PEM data"},
 		"a file that does not exist": {own(filepath.Join(dir, "gone.crt"), ""), "internode.certFile"},
 	} {
 		if _, err := parse([]byte(tt.toml), noEnv); err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -206,6 +248,13 @@ func TestTLSWithoutClientCertificates(t *testing.T) {
 
 func TestTLSErrors(t *testing.T) {
 	cert, key, ca := certFiles(t)
+	// A second, unrelated pair, and files that are present but hold no certificate.
+	_, otherKey, _ := certFiles(t)
+	dir := t.TempDir()
+	garbage := filepath.Join(dir, "garbage.pem")
+	if err := os.WriteFile(garbage, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for toml, want := range map[string]string{
 		"[engine.tls]\ncertFile = \"" + cert + "\"\n":                                                    "both certFile and keyFile",
 		"[engine.tls]\nclientCaFile = \"" + ca + "\"\n":                                                  "clientCaFile needs",
@@ -214,6 +263,10 @@ func TestTLSErrors(t *testing.T) {
 		"[engine.tls.internode]\nenabled = true\ncaFile = \"" + ca + "\"\n":                              "its own certFile and keyFile",
 		"[engine.tls.internode]\ncaFile = \"" + ca + "\"\n":                                              "internode.enabled is false",
 		"[engine.tls.internode]\nenabled = true\ncaFile = \"" + ca + "\"\ncertFile = \"" + cert + "\"\n": "internode needs both",
+		// Files that are there but do not load as the material they name.
+		"[engine.tls]\ncertFile = \"" + cert + "\"\nkeyFile = \"" + otherKey + "\"\n":                                                    "private key does not match",
+		"[engine.tls]\ncertFile = \"" + garbage + "\"\nkeyFile = \"" + key + "\"\n":                                                      "failed to find any PEM data",
+		"[engine.tls.internode]\nenabled = true\ncertFile = \"" + cert + "\"\nkeyFile = \"" + otherKey + "\"\ncaFile = \"" + ca + "\"\n": "engine.tls.internode.certFile",
 	} {
 		_, err := parse([]byte(toml+sqliteDB), noEnv)
 		if err == nil || !strings.Contains(err.Error(), want) {

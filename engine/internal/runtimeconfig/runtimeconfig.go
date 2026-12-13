@@ -302,6 +302,11 @@ func (s *settings) validate() error {
 	if (d.TLS.CertFile == "") != (d.TLS.KeyFile == "") {
 		problems = append(problems, "database.tls needs both certFile and keyFile, or neither")
 	}
+	if d.TLS.Enabled {
+		problems = append(problems, pairProblems("database.tls.certFile", "database.tls.keyFile",
+			d.TLS.CertFile, d.TLS.KeyFile)...)
+		problems = append(problems, caProblems("database.tls.caFile", d.TLS.CAFile)...)
+	}
 	if !d.TLS.Enabled && (d.TLS.CAFile != "" || d.TLS.CertFile != "" || d.TLS.KeyFile != "" ||
 		d.TLS.ServerName != "" || d.TLS.EnableHostVerification != nil) {
 		problems = append(problems, "database.tls settings are set but database.tls.enabled is false")

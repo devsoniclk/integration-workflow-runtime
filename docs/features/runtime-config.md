@@ -69,6 +69,9 @@ Other tables (`[users]`, the portals) and other `[runtime]` keys belong to other
   in-memory SQLite database with more than one connection, the same name for both databases, TLS settings without
   TLS enabled, half a client certificate pair, TLS for a SQLite database, `serverName` for a PostgreSQL database, or a
   `$env{NAME}` whose variable is not set.
+- The TLS files are looked for and the certificate pairs are loaded: a certificate or key that does not load, a pair
+  that does not belong together, or a file that is not there is reported against the setting that names it, by
+  `render-config` as well as `start`. What a CA bundle holds is left to the TLS loader that reads it.
 - With `[database.tls]` enabled, the server's certificate is verified unless `enableHostVerification = false`.
 - The generated configuration is then checked with Temporal's own validation.
 - `$secret{...}` references are rejected with a clear message until secure-vault support exists.

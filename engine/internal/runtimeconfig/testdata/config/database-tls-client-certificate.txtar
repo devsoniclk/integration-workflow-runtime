@@ -5,8 +5,8 @@ host = "db"
 
 [database.tls]
 enabled = true
-certFile = "/certs/client.crt"
-keyFile = "/certs/client.key"
+certFile = "testdata/certs/client.crt"
+keyFile = "testdata/certs/client.key"
 -- temporal.yaml --
 global:
     membership:
@@ -103,8 +103,8 @@ persistence:
                 taskScanPartitions: 1
                 tls:
                     enabled: true
-                    certFile: /certs/client.crt
-                    keyFile: /certs/client.key
+                    certFile: testdata/certs/client.crt
+                    keyFile: testdata/certs/client.key
                     caFile: ""
                     enableHostVerification: true
                     serverName: ""
@@ -131,8 +131,8 @@ persistence:
                 taskScanPartitions: 1
                 tls:
                     enabled: true
-                    certFile: /certs/client.crt
-                    keyFile: /certs/client.key
+                    certFile: testdata/certs/client.crt
+                    keyFile: testdata/certs/client.key
                     caFile: ""
                     enableHostVerification: true
                     serverName: ""

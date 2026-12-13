@@ -5,7 +5,7 @@ host = "db"
 
 [database.tls]
 enabled = true
-caFile = "/certs/ca.pem"
+caFile = "testdata/certs/ca.pem"
 -- temporal.yaml --
 global:
     membership:
@@ -104,7 +104,7 @@ persistence:
                     enabled: true
                     certFile: ""
                     keyFile: ""
-                    caFile: /certs/ca.pem
+                    caFile: testdata/certs/ca.pem
                     enableHostVerification: true
                     serverName: ""
                     certData: ""
@@ -132,7 +132,7 @@ persistence:
                     enabled: true
                     certFile: ""
                     keyFile: ""
-                    caFile: /certs/ca.pem
+                    caFile: testdata/certs/ca.pem
                     enableHostVerification: true
                     serverName: ""
                     certData: ""
