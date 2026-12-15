@@ -72,6 +72,9 @@ Other tables (`[users]`, the portals) and other `[runtime]` keys belong to other
 - With `[database.tls]` enabled, the server's certificate is verified unless `enableHostVerification = false`.
 - The generated configuration is then checked with Temporal's own validation.
 - `$secret{...}` references are rejected with a clear message until secure-vault support exists.
+- A password that begins `$env{` must be a complete `$env{NAME}`. A half-written reference is refused, not
+  used as the literal password, because that would start the engine and fail later as a database
+  authentication error.
 - For PostgreSQL and MySQL, the databases and their schemas must exist; for now create them with
   `workflow-engine-sql` (see `engine/README.md`). Creating them on first start is a separate feature.
 

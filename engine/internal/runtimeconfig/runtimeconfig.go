@@ -357,6 +357,9 @@ func resolveSecret(value string, lookupEnv func(string) (string, bool)) (string,
 	switch {
 	case strings.HasPrefix(value, "$env{") && strings.HasSuffix(value, "}"):
 		name := strings.TrimSuffix(strings.TrimPrefix(value, "$env{"), "}")
+		if name == "" {
+			return "", errors.New("database.password: $env{...} needs a variable name")
+		}
 		resolved, ok := lookupEnv(name)
 		if !ok {
 			return "", fmt.Errorf("database.password refers to environment variable %s, which is not set", name)
@@ -364,6 +367,10 @@ func resolveSecret(value string, lookupEnv func(string) (string, bool)) (string,
 		return resolved, nil
 	case strings.HasPrefix(value, "$secret{"):
 		return "", errors.New("database.password: $secret{...} references are not supported yet; use $env{NAME}")
+	case strings.Contains(value, "$env{"):
+		// A half-written reference would otherwise be used as the literal password and
+		// surface much later as a database authentication failure.
+		return "", errors.New("database.password: a $env{...} reference must be written $env{NAME}")
 	default:
 		return value, nil
 	}
